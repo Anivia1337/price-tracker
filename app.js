@@ -47,12 +47,56 @@
     return rel.format(Math.round(s / 86400), "day");
   }
 
-  function kurve(poly, verlauf) {
-    const p = verlauf.map((v) => v[1]);
-    if (p.length === 1) p.push(p[0]);
-    const min = Math.min(...p), max = Math.max(...p), span = max - min || 1;
-    poly.setAttribute("points", p.map((v, i) =>
-      (i / (p.length - 1) * 100).toFixed(1) + "," + (28 - (v - min) / span * 24).toFixed(1)).join(" "));
+  const tag = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+  const datum = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+  // Preisverlauf als Treppe auf echter Zeitachse: ein Preis gilt, bis der
+  // naechste kommt. Die Achse reicht vom ersten Eintrag bis heute. Die Spanne
+  // ist mindestens 2 % des Preises, sonst fuellen ein paar Cent die volle Hoehe.
+  // Linie und Raster liegen im gestreckten SVG (0-100), alles Beschriftete ist
+  // HTML und wird in % darueber gesetzt - so verzerrt die Breite keine Schrift.
+  function kurve(fig, e, cad) {
+    const v = e.verlauf || [];
+    if (!v.length) { fig.remove(); return; }
+    const q = (s) => fig.querySelector(s);
+    const start = v[0][0], dauer = Math.max(Date.now() / 1000 - start, 1);
+    const preise = v.map((s) => s[1]);
+    const min = Math.min(...preise), max = Math.max(...preise);
+    const spanne = Math.max(max - min, max * 0.02), lo = (min + max) / 2 - spanne / 2;
+    const x = (t) => (t - start) / dauer * 100;
+    const y = (p) => 88 - (p - lo) / spanne * 76;
+
+    let d = "M0 " + y(v[0][1]).toFixed(2);
+    v.slice(1).forEach((s) => { d += " H" + x(s[0]).toFixed(2) + " V" + y(s[1]).toFixed(2); });
+    q(".linie").setAttribute("d", d + " H100");
+    q(".kurve-punkt").style.top = y(v[v.length - 1][1]) + "%";
+
+    const flach = min === max;
+    fig.classList.toggle("flach", flach);
+    q(".von").textContent = tag.format(start * 1000);
+    q(".oben").textContent = cad.format(max);
+    q(".unten").textContent = flach ? "" : cad.format(min);
+    // Liegen die Werte fast gleich auf, ruecken nur die Beschriftungen auseinander
+    q(".oben").style.top = (flach ? 50 : Math.min(y(max), 38)) + "%";
+    q(".unten").style.top = Math.max(y(min), 62) + "%";
+    fig.setAttribute("aria-label", flach
+      ? "Price " + cad.format(max) + ", unchanged since " + datum.format(start * 1000)
+      : "Price history since " + datum.format(start * 1000) + ": lowest " + cad.format(min) + ", highest " + cad.format(max) + ", now " + cad.format(preise[preise.length - 1]));
+
+    const flaeche = q(".kurve-flaeche"), kreuz = q(".kurve-kreuz"), tip = q(".kurve-tip");
+    flaeche.addEventListener("pointermove", (ev) => {
+      const r = flaeche.getBoundingClientRect();
+      const f = Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 1);
+      const t = start + f * dauer;
+      const preis = v.filter((s) => s[0] <= t).pop()[1];
+      kreuz.hidden = tip.hidden = false;
+      kreuz.style.left = f * 100 + "%";
+      tip.style.left = f * 100 + "%";
+      tip.classList.toggle("links", f > 0.5);
+      tip.querySelector("b").textContent = cad.format(preis);
+      tip.querySelector("span").textContent = datum.format(t * 1000);
+    });
+    flaeche.addEventListener("pointerleave", () => { kreuz.hidden = tip.hidden = true; });
   }
 
   function zeile(e) {
@@ -85,7 +129,7 @@
       s.textContent = cad.format(e.regulaer);
       q(".jetzt").append(" ", s);
     }
-    kurve(q("polyline"), v.length ? v : [[0, 0]]);
+    kurve(q(".kurve"), e, cad);
     q(".weg").addEventListener("click", () => entfernen(e, li));
     return li;
   }

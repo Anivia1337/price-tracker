@@ -36,7 +36,20 @@
       <a class="titel" target="_blank" rel="noopener"></a>
       <span class="stand"></span>
     </div>
-    <svg class="kurve" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true"><polyline/></svg>
+    <figure class="kurve" role="img">
+      <div class="kurve-flaeche">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <line class="raster" x1="0" x2="100" y1="12" y2="12"/>
+          <line class="raster" x1="0" x2="100" y1="88" y2="88"/>
+          <path class="linie"/>
+        </svg>
+        <span class="kurve-kreuz" hidden></span>
+        <span class="kurve-punkt"></span>
+        <div class="kurve-tip" hidden><b></b><span></span></div>
+      </div>
+      <div class="kurve-werte"><span class="oben"></span><span class="unten"></span></div>
+      <div class="kurve-achse"><span class="von"></span><span>Today</span></div>
+    </figure>
     <b class="jetzt"></b>
     <span class="diff"></span>
     <span class="tief"></span>
