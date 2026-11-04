@@ -28,10 +28,12 @@
   const SHOPS = {
     bestbuy: "Best Buy", cc: "Canada Computers", amazon: "Amazon.ca", amazon_us: "Amazon.com", amazon_mx: "Amazon.com.mx", amazon_br: "Amazon.com.br",
     amazon_de: "Amazon.de", amazon_fr: "Amazon.fr", amazon_it: "Amazon.it", amazon_nl: "Amazon.nl", amazon_be: "Amazon.com.be", amazon_se: "Amazon.se",
+    ee_euronics: "Euronics", ee_arvutitark: "Arvutitark", ee_klick: "Klick", ee_photopoint: "Photopoint", ee_bauhof: "Bauhof", ee_apollo: "Apollo", ee_barbora: "Barbora",
   };
   const LAND = {
     bestbuy: "ca", cc: "ca", amazon: "ca", amazon_us: "us", amazon_mx: "mx", amazon_br: "br",
     amazon_de: "de", amazon_fr: "fr", amazon_it: "it", amazon_nl: "nl", amazon_be: "be", amazon_se: "se",
+    ee_euronics: "ee", ee_arvutitark: "ee", ee_klick: "ee", ee_photopoint: "ee", ee_bauhof: "ee", ee_apollo: "ee", ee_barbora: "ee",
   };
   // Eintraege ohne "waehrung" sind aus der Zeit, als es nur kanadische Shops gab
   const formate = {};

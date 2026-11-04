@@ -10,7 +10,7 @@
  *
  * Unterstuetzt nur Shops, deren Seiten der Server ohne Bot-Sperre lesen kann:
  * Best Buy Canada (JSON-API), Canada Computers (schema.org/Meta) und Amazon
- * in mehreren Laendern (Tabelle AMAZON). Mindfactory zeigt dem Server nur eine "SECURITY CHECK"-Seite
+ * in mehreren Laendern (Tabelle AMAZON) sowie estnische Shops (Tabelle ESTLAND). Mindfactory zeigt dem Server nur eine "SECURITY CHECK"-Seite
  * (geprueft am 2026-10-07).
  * Newegg, Staples, Memory Express, Walmart und London Drugs liefern hinter
  * Cloudflare/PerimeterX nur eine Captcha-Seite - geprueft am 2026-10-01.
@@ -148,6 +148,21 @@ const AMAZON = [
 const WAEHRUNG = ['bestbuy' => 'CAD', 'cc' => 'CAD'] + [
     'amazon' => 'CAD', 'amazon_us' => 'USD', 'amazon_mx' => 'MXN', 'amazon_br' => 'BRL', 'amazon_de' => 'EUR', 'amazon_fr' => 'EUR',
     'amazon_it' => 'EUR', 'amazon_nl' => 'EUR', 'amazon_be' => 'EUR', 'amazon_se' => 'SEK',
+    'ee_euronics' => 'EUR', 'ee_arvutitark' => 'EUR', 'ee_klick' => 'EUR', 'ee_photopoint' => 'EUR',
+    'ee_bauhof' => 'EUR', 'ee_apollo' => 'EUR', 'ee_barbora' => 'EUR',
+];
+
+// Estnische Shops: Kennung => Adresse. Geprueft am 2026-11-04 von cernserver
+// aus. Nicht dabei: kaup24.ee/hansapost.ee ("Te ei ole robot?"), 1a.ee,
+// selver.ee, onoff.ee (Cloudflare).
+const ESTLAND = [
+    'ee_euronics'   => 'https://www.euronics.ee',
+    'ee_arvutitark' => 'https://arvutitark.ee',
+    'ee_klick'      => 'https://www.klick.ee',
+    'ee_photopoint' => 'https://www.photopoint.ee',
+    'ee_bauhof'     => 'https://www.bauhof.ee',
+    'ee_apollo'     => 'https://www.apollo.ee',
+    'ee_barbora'    => 'https://barbora.ee',
 ];
 
 // Amazon-Preistext -> Zahl. "$1,299.00" bzw. mit Dezimalkomma "1.299,00 €",
@@ -180,12 +195,73 @@ function erkennen(string $in): array
         $url = "https://www.canadacomputers.com$pfad";
         return ['cc', $url, $url];
     }
-    throw new InvalidArgumentException('Not recognised. Enter a Best Buy SKU, an Amazon.ca ASIN or a product link from bestbuy.ca, canadacomputers.com or Amazon (.ca, .com, .com.mx, .com.br, .de, .fr, .it, .nl, .com.be, .se).');
+    foreach (ESTLAND as $shop => $basis) {
+        // Nur der Pfad wird uebernommen, der Host kommt aus der Tabelle
+        if ($host === preg_replace('#^https://(www\.)?#', '', $basis) && preg_match('#^/[\w\-./%]{5,}$#', $pfad)) {
+            return [$shop, $basis . $pfad, $basis . $pfad];
+        }
+    }
+    throw new InvalidArgumentException('Not recognised. Enter a Best Buy SKU, an Amazon.ca ASIN or a product link from bestbuy.ca, canadacomputers.com, Amazon (.ca, .com, .com.mx, .com.br, .de, .fr, .it, .nl, .com.be, .se) or an Estonian shop (Euronics, Arvutitark, Klick, Photopoint, Bauhof, Apollo, Barbora).');
+}
+
+// Ersten schema.org-Knoten vom Typ Product suchen, auch verschachtelt (@graph).
+function schema_produkt($knoten): ?array
+{
+    if (!is_array($knoten)) return null;
+    $typ = $knoten['@type'] ?? '';
+    if ($typ === 'Product' || (is_array($typ) && in_array('Product', $typ, true))) return $knoten;
+    foreach ($knoten as $kind) {
+        if ($p = schema_produkt($kind)) return $p;
+    }
+    return null;
+}
+
+// Estnische Shops: schema.org-Daten, sonst itemprop/Meta-Tags; Barbora hat den
+// Preis nur in den Seitendaten beim eigenen Produkt ("url":"<slug>").
+function estland_abrufen(string $shop, string $url): array
+{
+    $h = holen($url, ['Accept-Language: et-EE,et;q=0.9,en;q=0.5']);
+    $meta = fn(string $name) => preg_match('#(?:property|name)="' . $name . '"\s+content="([^"]+)#', $h, $m) ? html_entity_decode($m[1]) : null;
+    $titel = $meta('og:title') ?? (preg_match('#<title[^>]*>(.*?)</title>#si', $h, $m) ? html_entity_decode(trim($m[1])) : null);
+    $titel = $titel === null ? null : trim(preg_replace('/\s+\|\s+[^|]*$/u', '', $titel));   // " | Shopname" weg
+    $bild  = $meta('og:image') ?? '';
+    $preis = null;
+
+    if ($shop === 'ee_barbora') {
+        $slug = preg_quote(basename($url), '#');
+        if (preg_match('#"url":"' . $slug . '".{0,400}?"price":([\d.]+)#s', $h, $m)) $preis = zahl($m[1]);
+        if (preg_match('#https://cdn\.barbora\.ee/products/[\w\-.]+#', $h, $m)) $bild = $m[0];
+    } else {
+        // Euronics kodiert das Tag (ld&#x2B;json) und fuehrt das Angebot als eigenen
+        // Knoten neben dem Produkt
+        preg_match_all('#<script[^>]*ld(?:\+|&\#x2B;)json[^>]*>(.*?)</script>#si', $h, $bloecke);
+        foreach ($bloecke[1] as $block) {
+            if ($p = schema_produkt(json_decode(trim($block), true))) {
+                $angebot = $p['offers'] ?? [];
+                if (isset($angebot[0])) $angebot = $angebot[0];
+                $preis = zahl($angebot['price'] ?? $angebot['lowPrice'] ?? $angebot['priceSpecification']['price'] ?? null);
+                $titel = html_entity_decode((string) ($p['name'] ?? $titel));
+                $b     = is_array($p['image'] ?? null) ? ($p['image'][0] ?? null) : ($p['image'] ?? null);
+                if (is_string($b) && $b !== '') $bild = $b;
+                break;
+            }
+            // Kein gueltiges JSON (Euronics), aber ein Product-Block
+            if (preg_match('#"@type"\s*:\s*"Product".*?"price"\s*:\s*"?([\d.]+)#s', $block, $m)) { $preis = zahl($m[1]); break; }
+        }
+        if ($preis === null && preg_match('#"@type"\s*:\s*"Offer"[^{}]*?"price"\s*:\s*"?([\d.]+)#', $h, $m)) $preis = zahl($m[1]);
+        $preis ??= zahl($meta('product:price:amount') ?? $meta('og:price:amount')
+            ?? (preg_match('#itemprop="price"[^>]*content="([\d.]+)#', $h, $m) ? $m[1] : null));
+    }
+    if (!$titel) throw new RuntimeException('Product page has no product data');
+    if ($preis === null) throw new RuntimeException('No price on this page - is it a product page?');
+    return [$titel, $bild, $preis, null];
 }
 
 // -> [titel, bild, preis, regulaer]
 function abrufen(string $shop, string $ref): array
 {
+    if (isset(ESTLAND[$shop])) return estland_abrufen($shop, $ref);
+
     if ($shop === 'bestbuy') {
         $d = json_decode(holen("https://www.bestbuy.ca/api/v2/json/product/$ref?lang=en-CA"), true);
         if (empty($d['name'])) throw new RuntimeException('SKU not found at Best Buy');
