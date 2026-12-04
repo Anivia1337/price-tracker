@@ -6,6 +6,7 @@
  *   POST tracker.php  aktion=neu&eingabe=  -> Produkt hinzufuegen (Best-Buy-SKU oder Produkt-URL)
  *   POST tracker.php  aktion=weg&id=       -> Produkt entfernen
  *   GET  tracker.php?abmelden=TOKEN        -> Preisalarm abbestellen (Link in jeder Mail)
+ *   GET  tracker.php?bestaetigen=TOKEN     -> Preisalarm bestaetigen (Double-Opt-in)
  *   php tracker.php                        -> Cronjob: alle veralteten Eintraege nachholen
  *
  * Unterstuetzt nur Shops, deren Seiten der Server ohne Bot-Sperre lesen kann:
@@ -435,7 +436,7 @@ function alarmieren(array $gefallen): void
 {
     if (!$gefallen || !is_readable(ZUGANG)) return;
     foreach (lesen(ABOS) as $a) {
-        if (!isset($gefallen[$a['id']])) continue;
+        if (!isset($gefallen[$a['id']]) || ($a['bestaetigt'] ?? true) === false) continue;   // Altbestand ohne Feld gilt als bestaetigt
         [$e, $alt] = $gefallen[$a['id']];
         try {
             mailen($a['email'], 'Price drop: ' . $e['titel'],
@@ -447,28 +448,32 @@ function alarmieren(array $gefallen): void
     }
 }
 
-// Adresse fuer ein Produkt eintragen und bestaetigen. -> Hinweistext fuer den Browser
+// Adresse fuer ein Produkt vormerken (Double-Opt-in): Alarme gehen erst raus,
+// wenn der Link in der Bestaetigungsmail geklickt wurde. Unbestaetigte
+// Eintraege fliegen nach 7 Tagen raus. -> Hinweistext fuer den Browser
 function abonnieren(array $e, string $email): string
 {
     $token = bin2hex(random_bytes(16));
     $neu = aendern(function (&$d) use ($e, $email, $token) {
+        $d = array_values(array_filter($d, fn($a) => ($a['bestaetigt'] ?? true) || $a['seit'] > time() - 7 * 86400));
         $hier = array_filter($d, fn($a) => $a['id'] === $e['id']);
         foreach ($hier as $a) if ($a['email'] === $email) return 'schon';
         if (count($hier) >= MAX_ABOS) return 'voll';
-        $d[] = ['id' => $e['id'], 'email' => $email, 'token' => $token, 'seit' => time()];
+        $d[] = ['id' => $e['id'], 'email' => $email, 'token' => $token, 'seit' => time(), 'bestaetigt' => false];
         return 'neu';
     }, ABOS);
     if ($neu === 'voll') return 'Too many alerts on this product already - no email will be sent.';
-    if ($neu === 'schon') return 'That address already gets alerts for this product.';
+    if ($neu === 'schon') return 'That address is already signed up for this product.';
     try {
-        mailen($email, 'Price alert set: ' . $e['titel'],
-            "You'll get an email when the price of this product drops.\n\n{$e['titel']}\nCurrently " . betrag($e['preis'], $e) . "\n{$e['url']}",
+        mailen($email, 'Confirm price alert: ' . $e['titel'],
+            "Someone (hopefully you) asked for price-drop emails about this product:\n\n{$e['titel']}\nCurrently " . betrag($e['preis'], $e) . "\n{$e['url']}\n\n"
+            . "Confirm here, otherwise you won't get anything and the address is deleted after 7 days:\n" . SEITE . 'tracker.php?bestaetigen=' . $token,
             $token);
     } catch (Throwable $t) {
         error_log('deals: Bestaetigung an ' . $email . ' gescheitert: ' . $t->getMessage());
-        return 'Alert saved, but the confirmation email could not be sent.';
+        return 'The confirmation email could not be sent, so no alerts will go out.';
     }
-    return "We'll email you when the price drops. A confirmation is on its way.";
+    return 'Almost done: confirm the link in the email we just sent you.';
 }
 
 // ---- Anfragen --------------------------------------------------------------
@@ -484,8 +489,9 @@ function antwort_vorab(array $d): void
 
 // Abmeldelink aus der Mail. GET zeigt nur einen Knopf, erst das POST loescht:
 // Virenscanner (Outlook Safe Links & Co.) rufen Links aus Mails vorab auf und
-// wuerden sonst jeden Empfaenger unbemerkt abmelden.
-function abmeldeseite(string $token): void
+// wuerden sonst jeden Empfaenger unbemerkt abmelden. Dasselbe fuer den
+// Bestaetigungslink: der Scanner darf kein Abo bestaetigen.
+function abmeldeseite(string $token, bool $bestaetigen = false): void
 {
     $abo = null;
     foreach (lesen(ABOS) as $a) if (hash_equals($a['token'], $token)) $abo = $a;
@@ -494,12 +500,22 @@ function abmeldeseite(string $token): void
 
     $fertig = false;
     if ($abo && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-        aendern(function (&$d) use ($token) { $d = array_values(array_filter($d, fn($a) => !hash_equals($a['token'], $token))); }, ABOS);
+        aendern(function (&$d) use ($token, $bestaetigen) {
+            if (!$bestaetigen) { $d = array_values(array_filter($d, fn($a) => !hash_equals($a['token'], $token))); return; }
+            foreach ($d as &$a) if (hash_equals($a['token'], $token)) $a['bestaetigt'] = true;
+        }, ABOS);
         $fertig = true;
     }
 
     $h = fn($s) => htmlspecialchars((string) $s, ENT_QUOTES);
-    if ($fertig) {
+    if ($bestaetigen && $fertig) {
+        [$kopf, $text, $knopf] = ['Alert confirmed', 'You’ll get an email when the price of <b>' . $h($titel) . '</b> drops.', ''];
+    } elseif ($bestaetigen && $abo) {
+        [$kopf, $text, $knopf] = ['Confirm price alert?', 'Price-drop emails about <b>' . $h($titel) . '</b> go to <b>' . $h($abo['email']) . '</b>. Every email has a link to stop them.',
+            '<form method="post"><button type="submit" class="knopf">Confirm alert</button></form>'];
+    } elseif ($bestaetigen) {
+        [$kopf, $text, $knopf] = ['Link expired', 'This confirmation link is no longer active &mdash; unconfirmed alerts are deleted after 7 days.', ''];
+    } elseif ($fertig) {
         [$kopf, $text, $knopf] = ['Alerts stopped', 'You won’t get any more price alerts for <b>' . $h($titel) . '</b>.', ''];
     } elseif ($abo) {
         [$kopf, $text, $knopf] = ['Stop price alerts?', 'Emails to <b>' . $h($abo['email']) . '</b> about <b>' . $h($titel) . '</b> will stop.',
@@ -554,6 +570,9 @@ function antwort(array $d, int $code = 200): void
 try {
     if (isset($_GET['abmelden'])) {
         abmeldeseite((string) $_GET['abmelden']);
+    }
+    if (isset($_GET['bestaetigen'])) {
+        abmeldeseite((string) $_GET['bestaetigen'], true);
     }
 
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {

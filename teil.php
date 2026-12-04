@@ -22,7 +22,7 @@
     <input id="email" name="email" type="email" maxlength="254" placeholder="Email for price drops (optional)">
     <button type="submit" class="knopf"><svg class="sym"><use href="#s-plus"/></svg><span>Track</span></button>
   </form>
-  <p class="fein">Your email is only used for price-drop alerts on this product and is never shown on this page. Every email has an unsubscribe link.</p>
+  <p class="fein">Your email is only used for price-drop alerts on this product and is never shown on this page. You get a confirmation email first; unconfirmed addresses are deleted after 7 days. Every email has an unsubscribe link.</p>
   <p class="meldung" id="meldung" role="status" hidden></p>
   <ul class="raster" id="liste" aria-live="polite"></ul>
   <p class="leer" id="leer" hidden>Nothing tracked yet. Enter a Best Buy SKU or a product link above.</p>
